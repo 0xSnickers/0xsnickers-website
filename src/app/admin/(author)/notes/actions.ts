@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
-import { deleteDocument, editHref, GithubNotesError, publishDocuments, saveDocument } from '@/lib/github/notes';
+import { deleteDocument, deleteFolder, editHref, GithubNotesError, publishDocuments, saveDocument } from '@/lib/github/notes';
 import { requireAuthor } from '@/lib/notes/session';
 
 function failure(error: unknown) {
@@ -46,6 +46,20 @@ export async function deleteDoc(_state: string, form: FormData) {
     return failure(error);
   }
   redirect('/admin/notes?status=deleted');
+}
+
+export async function deleteCategoryFolder(_state: string, form: FormData) {
+  await requireAuthor();
+  let deletedFolder = '';
+  try {
+    const result = await deleteFolder(String(form.get('folder') ?? ''));
+    deletedFolder = result.folder;
+    revalidatePath('/admin', 'layout');
+  } catch (error) {
+    unstable_rethrow(error);
+    return failure(error);
+  }
+  redirect(`/admin/notes?status=folder-deleted&folder=${encodeURIComponent(deletedFolder)}`);
 }
 
 export async function publishDocs(_state: string, _form: FormData) {

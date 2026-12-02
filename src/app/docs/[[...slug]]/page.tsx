@@ -52,7 +52,9 @@ export default async function Page({ params }: PageProps) {
   const { slug } = await params;
 
   if (!slug) {
-    redirect('/docs/daily');
+    const defaultPage = source.getPage(['daily']) ?? source.getPages().find((item) => item.slugs.length > 0);
+    if (defaultPage) redirect(defaultPage.url);
+    notFound();
   }
 
   const page = source.getPage(slug);

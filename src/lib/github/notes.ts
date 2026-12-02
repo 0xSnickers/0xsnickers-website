@@ -86,6 +86,29 @@ export function assertDocPath(input: string) {
   return path;
 }
 
+export function assertFolderPath(input: string) {
+  const folder = input.trim().replace(/^\/+|\/+$/g, '');
+  const invalid = !folder
+    || folder.endsWith('.mdx')
+    || folder.includes('..')
+    || folder.includes('\\')
+    || folder.split('/').some((part) => !part || part === '.' || part === '..');
+  if (invalid) throw new GithubNotesError('分类目录路径无效。');
+  return folder;
+}
+
+export function removePageFromMetaJson(text: string, segment: string): string | null {
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.pages)) return null;
+    const nextPages = parsed.pages.filter((page) => page !== segment);
+    if (nextPages.length === parsed.pages.length) return null;
+    return `${JSON.stringify({ ...parsed, pages: nextPages }, null, 2)}\n`;
+  } catch {
+    return null;
+  }
+}
+
 export function editHref(path: string) {
   return `/admin/notes/edit/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
@@ -179,7 +202,11 @@ async function mapPool<T, R>(items: T[], limit: number, task: (item: T) => Promi
   return results;
 }
 
-type RepoTreeEntry = { path?: string; type?: string };
+type RepoTreeEntry = { path?: string; type?: string; mode?: string };
+
+type GitTreePatchEntry =
+  | { path: string; mode: string; type: 'blob'; sha: null }
+  | { path: string; mode: string; type: 'blob'; content: string };
 
 async function readDocumentTree(branch: string): Promise<RepoTreeEntry[]> {
   const response = await github(`/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
@@ -216,6 +243,11 @@ export async function listDocumentFolders(): Promise<string[]> {
   const branches = draft ? [mainBranch, draft] : [mainBranch];
   const trees = await Promise.all(branches.map(readDocumentTree));
   return documentFolders(trees.flat());
+}
+
+export async function listWorkingFolders(): Promise<string[]> {
+  const branch = await workingBranch();
+  return documentFolders(await readDocumentTree(branch));
 }
 
 export async function readDocument(path: string): Promise<DocDraft | null> {
@@ -266,6 +298,76 @@ export async function deleteDocument(path: string) {
     body: JSON.stringify({ message: `删除笔记草稿：${safePath}`, sha: current.sha, branch: draftBranch }),
   });
   if (!response.ok) fail(response, '删除草稿失败。', await githubMessage(response));
+}
+
+export async function deleteFolder(folder: string) {
+  const safeFolder = assertFolderPath(folder);
+  await ensureDraftBranch();
+  const headSha = await branchSha(draftBranch);
+  if (!headSha) throw new GithubNotesError('找不到草稿分支。');
+
+  const commitResponse = await github(`/repos/${owner}/${repo}/git/commits/${encodeURIComponent(headSha)}`);
+  if (!commitResponse.ok) fail(commitResponse, '无法读取草稿提交。', await githubMessage(commitResponse));
+  const commitData = (await commitResponse.json()) as { tree?: { sha?: string } };
+  const baseTreeSha = commitData.tree?.sha;
+  if (!baseTreeSha) throw new GithubNotesError('无法读取草稿目录树。');
+
+  const prefix = `${docsRoot}/${safeFolder}/`;
+  const blobs = (await readDocumentTree(draftBranch))
+    .filter((item) => item.type === 'blob' && item.path?.startsWith(prefix));
+  if (blobs.length === 0) throw new GithubNotesError('草稿分支上没有这个目录。');
+
+  const tree: GitTreePatchEntry[] = blobs.map((item) => ({
+    path: item.path!,
+    mode: item.mode || '100644',
+    type: 'blob',
+    sha: null,
+  }));
+
+  const slash = safeFolder.lastIndexOf('/');
+  const parentDir = slash === -1 ? '' : safeFolder.slice(0, slash);
+  const segment = slash === -1 ? safeFolder : safeFolder.slice(slash + 1);
+  const parentMetaPath = parentDir ? `${parentDir}/meta.json` : 'meta.json';
+  const parentMeta = await readRepoFile(parentMetaPath, draftBranch);
+  if (parentMeta) {
+    const updatedMeta = removePageFromMetaJson(parentMeta.text, segment);
+    if (updatedMeta !== null) {
+      tree.push({
+        path: `${docsRoot}/${parentMetaPath}`,
+        mode: '100644',
+        type: 'blob',
+        content: updatedMeta,
+      });
+    }
+  }
+
+  const treeResponse = await github(`/repos/${owner}/${repo}/git/trees`, {
+    method: 'POST',
+    body: JSON.stringify({ base_tree: baseTreeSha, tree }),
+  });
+  if (!treeResponse.ok) fail(treeResponse, '无法更新目录树。', await githubMessage(treeResponse));
+  const treeData = (await treeResponse.json()) as { sha?: string };
+  if (!treeData.sha) throw new GithubNotesError('创建目录树后缺少 SHA。');
+
+  const newCommitResponse = await github(`/repos/${owner}/${repo}/git/commits`, {
+    method: 'POST',
+    body: JSON.stringify({
+      message: `删除分类目录：${safeFolder}`,
+      tree: treeData.sha,
+      parents: [headSha],
+    }),
+  });
+  if (!newCommitResponse.ok) fail(newCommitResponse, '无法创建删除目录提交。', await githubMessage(newCommitResponse));
+  const newCommit = (await newCommitResponse.json()) as { sha?: string };
+  if (!newCommit.sha) throw new GithubNotesError('创建提交后缺少 SHA。');
+
+  const refResponse = await github(`/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(draftBranch)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ sha: newCommit.sha }),
+  });
+  if (!refResponse.ok) fail(refResponse, '无法更新草稿分支。', await githubMessage(refResponse));
+
+  return { folder: safeFolder, deletedCount: blobs.length };
 }
 
 export async function getPublishState(): Promise<PublishState> {

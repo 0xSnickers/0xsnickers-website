@@ -2,9 +2,10 @@
 
 import MDEditor from '@uiw/react-md-editor/nohighlight';
 import '@uiw/react-md-editor/markdown-editor.css';
+import { Trash2 } from 'lucide-react';
 import { useActionState, useEffect, useState } from 'react';
 import { useFormStatus } from 'react-dom';
-import { deleteDoc, publishDocs, saveDoc } from './actions';
+import { deleteCategoryFolder, deleteDoc, publishDocs, saveDoc } from './actions';
 
 function MarkdownBody({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [ready, setReady] = useState(false);
@@ -74,6 +75,43 @@ export function DeleteButton({ path }: { path: string }) {
         {pending ? '删除中…' : '删除'}
       </button>
       {error && <p role="alert" className="notes-error text-sm">{error}</p>}
+    </form>
+  );
+}
+
+export function DeleteFolderButton({
+  folder,
+  label = '删除目录',
+  count,
+}: {
+  folder: string;
+  label?: string;
+  count?: number;
+}) {
+  const [error, action, pending] = useActionState(deleteCategoryFolder, '');
+  return (
+    <form
+      action={action}
+      className="flex flex-wrap items-center justify-end gap-2"
+      onSubmit={(event) => {
+        const scope = count !== undefined ? `目录 "${folder}" 下的全部内容（含 ${count} 篇笔记及目录配置）` : `目录 "${folder}" 下的全部内容`;
+        const confirmed = window.prompt(
+          `高危操作：将从草稿分支删除${scope}，点「发布到网站」后才会从线上移除。\n\n请输入 "${folder}" 确认删除：`,
+        );
+        if (confirmed !== folder) event.preventDefault();
+      }}
+    >
+      <input type="hidden" name="folder" value={folder} />
+      <button
+        type="submit"
+        className="notes-button notes-button-danger !min-h-8 !px-3 !py-1 text-xs"
+        disabled={pending}
+        aria-busy={pending}
+      >
+        <Trash2 size={14} aria-hidden="true" />
+        {pending ? '删除中…' : label}
+      </button>
+      {error && <p role="alert" className="notes-error text-xs">{error}</p>}
     </form>
   );
 }
