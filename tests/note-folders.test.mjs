@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/lib/github/notes.ts', import.meta.ur
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { documentFolders, listDocumentFolders } = await import(
+const { documentFolders, listDocumentFolders, publishDocuments } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
 );
 
@@ -63,4 +63,41 @@ test('lists categories from main when no draft branch exists', async (t) => {
 test('rejects incomplete trees instead of silently showing a partial category list', async (t) => {
   mockRepository(t, { main: [directory('backend')], truncated: true });
   await assert.rejects(listDocumentFolders(), /仓库文件太多/);
+});
+
+test('deletes notes-draft branch after publishing pending drafts to main', async (t) => {
+  const previous = process.env.PROJECT_GITHUB_TOKEN;
+  process.env.PROJECT_GITHUB_TOKEN = 'test-only-token';
+  t.after(() => {
+    if (previous === undefined) delete process.env.PROJECT_GITHUB_TOKEN;
+    else process.env.PROJECT_GITHUB_TOKEN = previous;
+  });
+
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const method = options.method ?? 'GET';
+    const pathname = new URL(url).pathname;
+    calls.push(`${method} ${pathname}`);
+    if (method === 'GET' && pathname.endsWith('/git/ref/heads/notes-draft')) {
+      return Response.json({ object: { sha: 'draft-sha' } });
+    }
+    if (method === 'GET' && pathname.endsWith('/compare/main...notes-draft')) {
+      return Response.json({ ahead_by: 2, behind_by: 0, status: 'ahead' });
+    }
+    if (method === 'POST' && pathname.endsWith('/merges')) {
+      return Response.json({ sha: 'merged-main-sha' }, { status: 201 });
+    }
+    if (method === 'DELETE' && pathname.endsWith('/git/refs/heads/notes-draft')) {
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`Unexpected GitHub request: ${method} ${url}`);
+  });
+
+  assert.equal(await publishDocuments(), true);
+  assert.deepEqual(calls, [
+    'GET /repos/0xSnickers/0xsnickers-website/git/ref/heads/notes-draft',
+    'GET /repos/0xSnickers/0xsnickers-website/compare/main...notes-draft',
+    'POST /repos/0xSnickers/0xsnickers-website/merges',
+    'DELETE /repos/0xSnickers/0xsnickers-website/git/refs/heads/notes-draft',
+  ]);
 });

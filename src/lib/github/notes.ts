@@ -286,13 +286,11 @@ export async function publishDocuments() {
   });
   if (response.status === 409) throw new GithubNotesError('草稿和 main 有冲突，这次没有发布。');
   if (!response.ok && response.status !== 204) fail(response, '发布失败。', await githubMessage(response));
-  const merged = response.status === 204 ? null : (await response.json()) as { sha?: string };
-  const main = merged?.sha ?? await branchSha(mainBranch);
-  if (!main) throw new GithubNotesError('发布后找不到 main。');
-  const update = await github(`/repos/${owner}/${repo}/git/refs/heads/${draftBranch}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ sha: main, force: true }),
+  const cleanup = await github(`/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(draftBranch)}`, {
+    method: 'DELETE',
   });
-  if (!update.ok) fail(update, '发布已提交，但草稿分支没有对齐 main。', await githubMessage(update));
+  if (!cleanup.ok && cleanup.status !== 404 && cleanup.status !== 422) {
+    fail(cleanup, '发布已提交，但草稿分支未能清理。', await githubMessage(cleanup));
+  }
   return true;
 }
