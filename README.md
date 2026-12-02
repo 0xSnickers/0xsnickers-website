@@ -48,7 +48,6 @@ Build the production app:
 npm run build
 ```
 
-The production build uses Next.js standalone output.
 
 ## Logbook Content
 
@@ -108,141 +107,14 @@ server and out of the browser bundle.
 
 ## Deployment
 
-Production currently runs on Vercel at https://0xsnickers.lol. Use the connected
-Git project's `main` deployment and Production domain to verify a release.
+Production runs on Vercel at https://0xsnickers.lol via GitHub Git Integration
+on the `main` branch. Use the connected Git project's `main` deployment and
+Production domain to verify a release.
 
-### Legacy server deployment
-
-The existing GitHub Actions workflow targets the standalone SSH server. That
-server is currently unavailable; an SCP failure in that workflow is separate
-from Vercel's deployment status.
-
-The server is intentionally kept as a lightweight runtime host. It does not run `npm ci`, `next build`, or `docker build`.
-
-Deployment flow:
-
-```mermaid
-sequenceDiagram
-  actor Dev as Developer
-  participant GH as GitHub
-  participant CI as GitHub Actions
-  participant Server as Server
-  participant App as Node.js Runtime
-  participant Proxy as Nginx / Hosting Panel
-
-  Dev->>GH: Push to main
-  GH->>CI: Trigger deploy workflow
-  CI->>CI: Checkout repository
-  CI->>CI: Setup Node.js 20 for building
-  CI->>CI: Run npm ci
-  CI->>CI: Run npm run build
-  CI->>CI: Generate .next/standalone
-  CI->>CI: Copy .next/standalone, .next/static, and public
-  CI->>CI: Pack release.tar.gz
-  CI->>Server: Upload release.tar.gz by SCP
-  CI->>Server: Connect by SSH
-  Server->>Server: Extract release.tar.gz to next-release
-  Server->>Server: Load nvm and use Node.js runtime
-  Server->>Server: Stop previous PM2 process
-  Server->>Server: Move current release to previous
-  Server->>Server: Move next-release to current
-  Server->>App: Start server.js with PM2 on port 3000
-  App-->>Server: Write PM2 process state and app.log
-  Proxy->>App: Proxy public traffic to 127.0.0.1:3000
-```
-
-```text
-GitHub Actions
-  npm ci
-  npm run build
-  package .next/standalone, .next/static, and public into release.tar.gz
-  upload release.tar.gz to the server
-
-Server
-  extract release.tar.gz
-  switch the current release directory
-  run server.js with PM2
-```
-
-Required GitHub repository secrets:
-
-```text
-SERVER_HOST
-SERVER_USER
-SSH_PRIVATE_KEY
-SERVER_PORT
-PROJECT_PATH
-```
-
-The server must have Node.js 20 or newer and PM2 available to the SSH deployment user. The current deploy script runs as `root`, loads `/root/.nvm/nvm.sh`, and uses Node.js 26 if available:
-
-```bash
-node -v
-pm2 -v
-```
-
-The app runs on:
-
-```text
-0.0.0.0:3000
-```
-
-Nginx or the hosting panel should proxy the public domain to:
-
-```text
-127.0.0.1:3000
-```
-
-The release artifact is packed with this layout:
-
-```text
-release/
-├── server.js
-├── package.json
-├── node_modules/
-├── public/
-└── .next/
-    ├── server/
-    └── static/
-```
-
-Important: `.next/static` must be copied into `release/.next/static` as the contents of the directory, not as a nested `static` folder.
-
-Correct:
-
-```bash
-cp -R .next/static/. release/.next/static/
-```
-
-Incorrect:
-
-```bash
-cp -R .next/static release/.next/static
-```
-
-The incorrect form can create `release/.next/static/static/...`, which lets `server.js` start successfully but causes `/_next/static/...` assets to return 404.
-
-After deployment, the server project directory contains:
-
-```text
-release.tar.gz
-current/
-previous/
-app.log
-```
-
-Useful server commands:
-
-```bash
-tail -100 app.log
-pm2 status
-pm2 logs 0xsnickers-website
-pm2 restart 0xsnickers-website
-```
-
-## Notes
-
-Docker-based deployment files have been removed to avoid confusion. Production deployment uses standalone build artifacts instead of Docker images. This avoids running heavy Next.js and Fumadocs builds on low-resource servers.
+Automatic deployments for the `notes-draft` branch are disabled in
+`vercel.json`, so saving note drafts does not trigger Preview deployments.
+Merging `notes-draft` into `main` via `/admin/notes` triggers a Vercel
+Production deployment.
 
 ## License
 

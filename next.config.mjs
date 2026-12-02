@@ -7,7 +7,6 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  output: 'standalone',
   outputFileTracingRoot: projectRoot,
   turbopack: {
     root: projectRoot,
@@ -20,10 +19,6 @@ const nextConfig = {
         hostname: 'raw.githubusercontent.com',
       },
     ],
-  },
-  experimental: {
-    cpus: 1,
-    workerThreads: false,
   },
 };
 

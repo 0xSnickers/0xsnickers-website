@@ -73,5 +73,5 @@ npm run build
 - 写文章时检查 MDX 语法、代码块语言和图片路径。
 - 本地 `.env` 内容只留在本机或部署平台 Secrets。
 - 保留用户已有修改，只改和任务相关的文件。
-- 如果要调整部署，先阅读 `README.md` 和 `.github/workflows/deploy.yml`。
-- 当前生产部署依赖 Next.js standalone、PM2 和 Nginx/面板反代。
+- 如果要调整部署，先阅读 `README.md` 和 `vercel.json`。
+- 当前生产部署运行在 Vercel，由 GitHub `main` 分支自动触发，`notes-draft` 草稿分支在 `vercel.json` 中关闭自动部署。
